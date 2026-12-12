@@ -115,6 +115,7 @@ footer{text-align:center;color:var(--sub);font-size:.8rem;margin-top:24px}
   <div class="tabs" role="tablist">
     <button class="sel" data-pane="today">きょうの記録</button>
     <button data-pane="month">報告をつくる</button>
+    <button data-pane="cal">カレンダーから</button>
     <button data-pane="setting">案件の設定</button>
   </div>
 
@@ -157,6 +158,30 @@ footer{text-align:center;color:var(--sub);font-size:.8rem;margin-top:24px}
     <div class="card">
       <h2>日ごとの稼働</h2>
       <div class="scroll"><table id="byDay"></table></div>
+    </div>
+  </section>
+
+  <section class="pane" id="pane-cal">
+    <div class="card">
+      <h2>カレンダーの予定を読みこむ</h2>
+      <p class="muted" style="margin-top:0">カレンダーから書き出したファイル（.ics）を選ぶと、予定を稼働の記録にできます。予定名に案件名や報告先が入っていれば、自動でその案件を選びます。ファイルはこのブラウザの中で読むだけで、どこにも送りません。</p>
+      <div class="row">
+        <button class="main" id="icsBtn">.ics ファイルを選ぶ</button><input type="file" id="icsFile" accept=".ics,text/calendar" hidden>
+        <span class="muted">期間</span><input type="date" id="icsFrom"> 〜 <input type="date" id="icsTo">
+      </div>
+      <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">.ics ファイルの出し方</summary>
+        <ol class="muted" style="margin:6px 0 0;padding-left:1.4em">
+          <li>Googleカレンダー（パソコン）：右上の歯車 →「設定」→ 左の「インポート/エクスポート」→「エクスポート」。ZIPを開くとカレンダーごとの .ics が入っています</li>
+          <li>Googleカレンダー（1つだけ）：左の「マイカレンダー」で名前の右の「︙」→「設定と共有」→「カレンダーをエクスポート」</li>
+          <li>Macのカレンダー：左でカレンダーを選ぶ →「ファイル」→「書き出す」→「書き出す…」</li>
+        </ol>
+        <p class="muted" style="margin:6px 0 0">終日の予定は読みこみません。くり返しの予定は、期間内の回を数えます（毎日・毎週・毎月）。</p>
+      </details>
+      <div id="icsList" style="margin-top:10px"></div>
+      <div class="row" id="icsAct" style="margin-top:10px;display:none">
+        <button class="main" id="icsAdd">チェックした予定を記録に入れる</button>
+        <span class="muted" id="icsCount"></span>
+      </div>
     </div>
   </section>
 
@@ -492,11 +517,120 @@ $("#thisMonth").onclick=()=>setMonth(0);
 $("#lastMonth").onclick=()=>setMonth(-1);
 $("#round15").onchange=renderMonth;
 
+/* ---------- カレンダー（.ics） ---------- */
+let icsEvents=[];
+function parseIcsTime(v, params){
+  // v: 20261212T090000Z / 20261212T090000 / 20261212
+  const m=v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/); if(!m) return null;
+  if(!m[4]) return {allDay:true};
+  const [y,mo,d,h,mi,se]=[+m[1],+m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0)];
+  return {t: m[7] ? Date.UTC(y,mo,d,h,mi,se) : new Date(y,mo,d,h,mi,se).getTime()};   // TZIDつきはこの端末の時刻として扱う
+}
+function parseIcs(text){
+  const lines=text.replace(/\r\n/g,"\n").replace(/\n[ \t]/g,"").split("\n");
+  const evs=[]; let cur=null;
+  for(const line of lines){
+    if(line==="BEGIN:VEVENT"){ cur={}; continue; }
+    if(line==="END:VEVENT"){ if(cur) evs.push(cur); cur=null; continue; }
+    if(!cur) continue;
+    const i=line.indexOf(":"); if(i<0) continue;
+    const [name,...ps]=line.slice(0,i).split(";"); const val=line.slice(i+1);
+    if(name==="SUMMARY") cur.title=val.replace(/\\([,;\\])/g,"$1").replace(/\\n/gi," ");
+    else if(name==="DTSTART") cur.s=parseIcsTime(val,ps);
+    else if(name==="DTEND") cur.e=parseIcsTime(val,ps);
+    else if(name==="RRULE") cur.rrule=val;
+    else if(name==="STATUS") cur.status=val;
+    else if(name==="EXDATE") (cur.ex ??= []).push(...val.split(",").map(v=>parseIcsTime(v)?.t).filter(Boolean));
+  }
+  return evs;
+}
+function expand(ev, from, to){
+  if(!ev.s || ev.s.allDay || !ev.e || ev.e.allDay || ev.status==="CANCELLED") return [];
+  const len=ev.e.t-ev.s.t; if(len<=0 || len>24*3600e3) return [];
+  const out=[]; const push=t=>{ if(t>=from && t<to && !(ev.ex||[]).includes(t)) out.push({start:t,end:t+len,title:ev.title||"（無題）"}); };
+  if(!ev.rrule){ push(ev.s.t); return out; }
+  const r=Object.fromEntries(ev.rrule.split(";").map(x=>x.split("=")));
+  const step={DAILY:"d",WEEKLY:"w",MONTHLY:"m"}[r.FREQ]; if(!step){ push(ev.s.t); return out; }
+  const iv=+(r.INTERVAL||1); const until=r.UNTIL?parseIcsTime(r.UNTIL)?.t:null; const cnt=r.COUNT?+r.COUNT:null;
+  const days=r.BYDAY?r.BYDAY.split(",").map(x=>["SU","MO","TU","WE","TH","FR","SA"].indexOf(x.slice(-2))):null;
+  const base=new Date(ev.s.t); let n=0;
+  for(let k=0;k<1500;k++){
+    let cands=[];
+    if(step==="d"){ const d=new Date(base); d.setDate(d.getDate()+k*iv); cands=[d]; }
+    else if(step==="m"){ const d=new Date(base); d.setMonth(d.getMonth()+k*iv); cands=[d]; }
+    else { const wk=new Date(base); wk.setDate(wk.getDate()-wk.getDay()+k*7*iv);
+      cands=(days||[base.getDay()]).map(w=>{const d=new Date(wk); d.setDate(wk.getDate()+w); d.setHours(base.getHours(),base.getMinutes(),base.getSeconds(),0); return d;}).filter(d=>d.getTime()>=ev.s.t).sort((a,b)=>a-b); }
+    for(const d of cands){
+      const t=d.getTime(); if(until && t>until) return out; if(cnt && n>=cnt) return out;
+      n++; push(t);
+    }
+    if(cands.length && cands[0].getTime()>=to) break;
+  }
+  return out;
+}
+function guessJob(title){
+  const t=(title||"").toLowerCase();
+  let best=null, score=0;
+  for(const j of state.jobs){
+    let sc=0;
+    if(j.name && t.includes(j.name.toLowerCase())) sc+=2;
+    if(j.client && t.includes(j.client.toLowerCase())) sc+=1;
+    if(sc>score){ score=sc; best=j.id; }
+  }
+  return best;
+}
+function renderIcs(){
+  const from=new Date($("#icsFrom").value+"T00:00").getTime(), to=new Date($("#icsTo").value+"T00:00").getTime()+864e5;
+  const list=$("#icsList");
+  if(!icsEvents.length){ list.innerHTML=""; $("#icsAct").style.display="none"; return; }
+  const items=icsEvents.flatMap(ev=>expand(ev,from,to)).sort((a,b)=>a.start-b.start);
+  const dup=it=>state.logs.some(l=>l.start===it.start && l.end===it.end);
+  list.innerHTML=items.length?"":`<p class="muted">この期間の予定は見つかりませんでした。</p>`;
+  items.forEach(it=>{
+    const g=guessJob(it.title); const already=dup(it);
+    const row=document.createElement("div"); row.className="log-item";
+    row.innerHTML=`<label class="row" style="gap:6px;flex:1;min-width:14em"><input type="checkbox" ${g&&!already?"checked":""} ${already?"disabled":""}>
+      <span><span class="muted">${ymd(it.start).slice(5).replace("-","/")}(${WEEK[new Date(it.start).getDay()]}) ${hm(it.start)}〜${hm(it.end)}</span><br><b>${esc(it.title)}</b>${already?' <span class="muted">（記録ずみ）</span>':""}</span></label>
+      <select><option value="">— 案件を選ぶ —</option>${state.jobs.map(j=>`<option value="${j.id}" ${j.id===g?"selected":""}>${esc(j.name)}${j.client?"（"+esc(j.client)+"）":""}</option>`).join("")}</select>`;
+    row._it=it;
+    const cb=row.querySelector("input"), sel=row.querySelector("select");
+    sel.onchange=()=>{ if(sel.value && !already) cb.checked=true; countIcs(); };
+    cb.onchange=countIcs;
+    list.appendChild(row);
+  });
+  $("#icsAct").style.display=items.length?"":"none"; countIcs();
+}
+function countIcs(){
+  const n=[...$("#icsList").children].filter(r=>r.querySelector("input:checked")).length;
+  $("#icsCount").textContent=`${n}件をえらんでいます`;
+}
+$("#icsBtn").onclick=()=>$("#icsFile").click();
+$("#icsFile").onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  icsEvents=parseIcs(await f.text()); e.target.value="";
+  if(!icsEvents.length){ toast("予定が見つかりませんでした"); }
+  else say(`予定を${icsEvents.length}件読んだよ。案件をえらんで入れてね📅`);
+  renderIcs();
+};
+$("#icsFrom").onchange=renderIcs; $("#icsTo").onchange=renderIcs;
+$("#icsAdd").onclick=()=>{
+  let n=0, skip=0;
+  for(const r of $("#icsList").children){
+    const cb=r.querySelector("input"); if(!cb||!cb.checked) continue;
+    const job=r.querySelector("select").value; if(!job){ skip++; continue; }
+    state.logs.push({id:uid(), job, start:r._it.start, end:r._it.end, memo:r._it.title}); n++;
+  }
+  save(); render(); renderIcs();
+  toast(`${n}件を記録に入れました`+(skip?`（案件なし${skip}件は入れていません）`:""));
+  if(n) say(`カレンダーから${n}件入れたよ。「報告をつくる」で確かめてね`);
+};
+
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
 /* ---------- はじめ ---------- */
 load();
 $("#dayPick").value=ymd(Date.now());
+{ const n=new Date(); $("#icsFrom").value=ymd(new Date(n.getFullYear(),n.getMonth(),1)); $("#icsTo").value=ymd(n); }
 { const n=new Date(); $("#fromPick").value=ymd(new Date(n.getFullYear(),n.getMonth(),1)); $("#toPick").value=ymd(new Date(n.getFullYear(),n.getMonth()+1,0)); }
 render();
 setInterval(()=>{ if(state.running){ renderNow(); } }, 1000);
