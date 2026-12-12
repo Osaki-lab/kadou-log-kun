@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>かどうログくん</title>
+<meta name="description" content="案件ボタンをタップして作業の開始・終了を記録。報告先ごと・期間ごとに「何日に何時間」の稼働報告表をコピーできるアプリ。データはこの端末の中だけ。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f7f3ec; --card:#ffffff; --ink:#3a2e24; --sub:#7d6f62; --line:#e6ddd0; --soft:#f1e9dd;
+  --wood:#b97a45; --woodd:#8a5530; --leaf:#4caf6a; --run:#e8633a; --ok:#2fae74;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#1c1814; --card:#26211c; --ink:#f3ebe1; --sub:#b4a796; --line:#3b332b; --soft:#312a23; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Zen Maru Gothic",system-ui,sans-serif;line-height:1.6}
+main{max-width:820px;margin:0 auto;padding:16px 16px 40px}
+h1{font-size:1.4rem;margin:0;font-weight:900}
+h1 small{display:block;font-size:.75rem;color:var(--sub);font-weight:500}
+h2{font-size:1rem;margin:0 0 8px}
+button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 13px}
+button.main{background:var(--wood);border-color:var(--wood);color:#fff;font-weight:700}
+button.small{padding:3px 9px;font-size:.82rem;border-radius:9px}
+input,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 9px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin-bottom:12px}
+.muted{color:var(--sub);font-size:.85rem}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hero{display:flex;gap:12px;align-items:center;margin:4px 0 14px}
+#kun{width:110px;height:90px;flex:none}
+.bubble{position:relative;background:var(--soft);border-radius:16px;padding:10px 14px;font-weight:700;flex:1}
+.bubble::before{content:"";position:absolute;left:-8px;top:50%;margin-top:-8px;border:8px solid transparent;border-right-color:var(--soft);border-left:0}
+.bounce{animation:bounce .6s}
+@keyframes bounce{30%{transform:translateY(-8px)}60%{transform:translateY(2px)}}
+
+/* 案件ボタン */
+.jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.job{position:relative;text-align:left;border-radius:16px;padding:12px 14px;border:2px solid var(--line);min-height:78px}
+.job .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.job .name{font-weight:700;word-break:break-all}
+.job .today{display:block;font-size:.8rem;color:var(--sub)}
+.job.on{border-color:var(--run);background:color-mix(in srgb,var(--run) 12%,var(--card))}
+.job.on .today{color:var(--run);font-weight:700}
+.now{font-size:1.9rem;font-weight:900;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.now.idle{font-size:1rem;color:var(--sub);font-weight:700}
+
+.tabs{display:flex;gap:6px;margin:16px 0 10px;flex-wrap:wrap}
+.tabs button{border-radius:999px}
+.tabs button.sel{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+section.pane{display:none} section.pane.sel{display:block}
+
+table{border-collapse:collapse;width:100%;font-size:.88rem}
+th,td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;white-space:nowrap}
+th{color:var(--sub);font-weight:700;font-size:.8rem}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+tr.total td{font-weight:900;border-top:2px solid var(--ink)}
+.bar{height:8px;border-radius:4px;background:var(--wood)}
+.log-item{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px dashed var(--line);flex-wrap:wrap}
+.log-item input[type=time]{width:6.6em}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:999px;font-weight:700;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+.toast.show{opacity:1}
+footer{text-align:center;color:var(--sub);font-size:.8rem;margin-top:24px}
+@media (max-width:480px){ .jobs{grid-template-columns:1fr 1fr} .now{font-size:1.6rem} }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero">
+    <svg id="kun" viewBox="0 0 120 100" aria-hidden="true">
+      <!-- 丸太のからだ -->
+      <rect x="18" y="38" width="80" height="48" rx="12" fill="#b97a45"/>
+      <rect x="18" y="38" width="80" height="48" rx="12" fill="none" stroke="#8a5530" stroke-width="3"/>
+      <path d="M30 50 h24 M60 74 h26 M36 78 h12" stroke="#8a5530" stroke-width="2.5" stroke-linecap="round"/>
+      <!-- 切り口（年輪） -->
+      <ellipse cx="98" cy="62" rx="12" ry="24" fill="#e8c48f" stroke="#8a5530" stroke-width="3"/>
+      <ellipse cx="98" cy="62" rx="6" ry="13" fill="none" stroke="#b97a45" stroke-width="2"/>
+      <ellipse cx="98" cy="62" rx="2" ry="4" fill="#b97a45"/>
+      <!-- 顔 -->
+      <circle cx="44" cy="60" r="4" fill="#3a2e24"/><circle cx="66" cy="60" r="4" fill="#3a2e24"/>
+      <circle cx="45.5" cy="58.5" r="1.3" fill="#fff"/><circle cx="67.5" cy="58.5" r="1.3" fill="#fff"/>
+      <ellipse cx="38" cy="68" rx="5" ry="3" fill="#f39a8a" opacity=".7"/><ellipse cx="72" cy="68" rx="5" ry="3" fill="#f39a8a" opacity=".7"/>
+      <path id="mouth" d="M50 67 q5 5 10 0" stroke="#3a2e24" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+      <!-- 芽 -->
+      <path d="M52 38 v-12" stroke="#4caf6a" stroke-width="3" stroke-linecap="round"/>
+      <ellipse cx="45" cy="24" rx="8" ry="4.5" fill="#4caf6a" transform="rotate(-25 45 24)"/>
+      <ellipse cx="60" cy="22" rx="8" ry="4.5" fill="#6fcf87" transform="rotate(25 60 22)"/>
+      <!-- 時計（動いているときだけ） -->
+      <g id="clock" style="display:none">
+        <circle cx="20" cy="22" r="13" fill="#fff" stroke="#e8633a" stroke-width="3"/>
+        <line x1="20" y1="22" x2="20" y2="14" stroke="#3a2e24" stroke-width="2.5" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 20 22" to="360 20 22" dur="4s" repeatCount="indefinite"/></line>
+        <line x1="20" y1="22" x2="26" y2="22" stroke="#3a2e24" stroke-width="2.5" stroke-linecap="round"/>
+      </g>
+    </svg>
+    <div class="bubble" id="say">ボタンをタップで記録スタート。月末はコピーするだけだよ🪵</div>
+  </div>
+  <h1>かどうログくん<small>案件ボタンで稼働時間を記録 → 報告先ごとに「何日に何時間」をコピー</small></h1>
+
+  <div class="card" style="margin-top:12px">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <div class="muted" id="nowLabel">いまは記録していません</div>
+        <div class="now idle" id="now">—</div>
+      </div>
+      <button class="main" id="stopBtn" style="display:none">■ 終わる</button>
+    </div>
+  </div>
+
+  <div class="jobs" id="jobs"></div>
+  <p class="muted" style="margin:8px 2px 0">タップで開始、もう一度タップで終了。別の案件をタップすると自動で切りかわります。</p>
+
+  <div class="tabs" role="tablist">
+    <button class="sel" data-pane="today">きょうの記録</button>
+    <button data-pane="month">報告をつくる</button>
+    <button data-pane="setting">案件の設定</button>
+  </div>
+
+  <section class="pane sel" id="pane-today">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">記録 <input type="date" id="dayPick"></h2>
+        <span class="muted" id="dayTotal"></span>
+      </div>
+      <div id="dayList" style="margin-top:6px"></div>
+      <details style="margin-top:10px">
+        <summary class="muted" style="cursor:pointer">あとから記録を足す（押し忘れたとき）</summary>
+        <div class="row" style="margin-top:8px">
+          <select id="addJob"></select>
+          <input type="time" id="addFrom" value="09:00"> 〜 <input type="time" id="addTo" value="10:00">
+          <button id="addBtn">足す</button>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section class="pane" id="pane-month">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">報告先 <select id="clientPick"></select></h2>
+        <label class="muted"><input type="checkbox" id="round15"> 15分単位に切り上げ</label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <span class="muted">期間</span><input type="date" id="fromPick"> 〜 <input type="date" id="toPick">
+        <button class="small" id="thisMonth">今月</button><button class="small" id="lastMonth">先月</button>
+      </div>
+      <div class="scroll" style="margin-top:8px"><table id="byJob"></table></div>
+      <div class="row" style="margin-top:10px">
+        <button class="main" id="copyDay">日ごとの稼働をコピー</button>
+        <button id="copyRaw">明細（開始・終了・内容）をコピー</button>
+        <button id="copyJob">案件別の合計をコピー</button>
+      </div>
+      <p class="muted" style="margin:6px 0 0">報告フォームで多い「日付・時間・作業内容」の形です。スプレッドシートやExcelにそのまま貼れます（タブ区切り）。</p>
+    </div>
+    <div class="card">
+      <h2>日ごとの稼働</h2>
+      <div class="scroll"><table id="byDay"></table></div>
+    </div>
+  </section>
+
+  <section class="pane" id="pane-setting">
+    <div class="card">
+      <h2>案件</h2>
+      <div id="jobEdit"></div>
+      <div class="row" style="margin-top:10px">
+        <input id="newJob" placeholder="新しい案件の名前" style="flex:1;min-width:8em">
+        <input id="newClient" placeholder="報告先" list="clientList" style="width:9em">
+        <datalist id="clientList"></datalist>
+        <button class="main" id="newJobBtn">追加</button>
+      </div>
+      <p class="muted">左が案件、右が報告先（例：講座の会社・研究所）。同じ報告先の案件はまとめて報告できます。名前を変えても、これまでの記録はそのまま引きつがれます。</p>
+    </div>
+    <div class="card">
+      <h2>データ</h2>
+      <p class="muted" style="margin-top:0">記録はこのブラウザの中だけに保存されます（どこにも送りません）。機種を変えるときは書き出して持っていってください。</p>
+      <div class="row">
+        <button id="exportBtn">書き出す（ファイル）</button>
+        <label class="muted"><button id="importBtn">読みこむ</button><input type="file" id="importFile" accept=".json" hidden></label>
+        <button id="demoBtn">見本データを入れる</button>
+        <button id="clearBtn">全部消す</button>
+      </div>
+    </div>
+  </section>
+
+  <footer>© 2026 理科室にいるけど</footer>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const KEY = "kadou-log-kun-v1";
+const COLORS = ["#e8633a","#3d8bfd","#2fae74","#a66cf0","#f0b429","#e0559a","#14a3b8","#7d6f62"];
+let state = { jobs:[], logs:[], running:null };   // logs: {id, job, start, end} (ms)
+
+/* ---------- 保存 ---------- */
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} }
+function load(){
+  try{ const d = JSON.parse(localStorage.getItem(KEY)||"null"); if(d && d.jobs) state = d; }catch(e){}
+  if(!state.jobs.length){
+    state.jobs = [
+      {id:uid(), name:"講座の準備", client:"Aスクール", color:COLORS[0]},
+      {id:uid(), name:"講座の本番", client:"Aスクール", color:COLORS[1]},
+      {id:uid(), name:"教材づくり", client:"B研究所", color:COLORS[2]},
+      {id:uid(), name:"研修講師", client:"C協会", color:COLORS[3]},
+    ];
+    save();
+  }
+}
+function uid(){ return Math.random().toString(36).slice(2,9); }
+
+/* ---------- 時間の道具 ---------- */
+const pad = n => String(n).padStart(2,"0");
+const ymd = t => { const d=new Date(t); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const hm  = t => { const d=new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const mins = l => Math.max(0, Math.round(((l.end ?? Date.now()) - l.start)/60000));
+function fmt(m){ const h=Math.floor(m/60), r=m%60; return h ? `${h}時間${r?r+"分":""}` : `${r}分`; }
+const hhmm = m => `${Math.floor(m/60)}:${pad(m%60)}`;
+const dec  = m => (m/60).toFixed(2);
+const r15  = m => Math.ceil(m/15)*15;
+const jobOf = id => state.jobs.find(j=>j.id===id) || {name:"（消した案件）", color:"#999"};
+const WEEK = "日月火水木金土";
+
+/* 日をまたいだ記録は日ごとに分ける */
+function pieces(l){
+  const out=[]; let s=l.start; const e=l.end ?? Date.now();
+  while(s<e){
+    const d=new Date(s); const next=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1).getTime();
+    const ee=Math.min(e,next); out.push({job:l.job, day:ymd(s), m:Math.round((ee-s)/60000)}); s=ee;
+  }
+  return out;
+}
+
+/* ---------- タイマー ---------- */
+function startJob(id){
+  const now=Date.now();
+  if(state.running){
+    const prev=state.running; stopRun(now);
+    if(prev.job===id){ render(); return; }   // 同じ案件＝終了だけ
+  }
+  state.running={job:id, start:now}; save();
+  say(`「${jobOf(id).name}」スタート！がんばって🪵`); render();
+}
+function stopRun(now=Date.now()){
+  const r=state.running; if(!r) return;
+  if(now - r.start >= 30*1000){   // 30秒未満は押しまちがいとして記録しない
+    state.logs.push({id:uid(), job:r.job, start:r.start, end:now});
+    say(`「${jobOf(r.job).name}」${fmt(Math.max(1,Math.round((now-r.start)/60000)))}、記録したよ。おつかれさま！`);
+  }else{
+    say("すぐ止めたので、記録はしなかったよ。");
+  }
+  state.running=null; save();
+}
+
+/* ---------- 画面 ---------- */
+function say(t){ const b=$("#say"); b.textContent=t; const k=$("#kun"); k.classList.remove("bounce"); void k.offsetWidth; k.classList.add("bounce"); }
+function toast(t){ const el=$("#toast"); el.textContent=t; el.classList.add("show"); clearTimeout(toast.t); toast.t=setTimeout(()=>el.classList.remove("show"),1600); }
+
+function todayMinutes(jobId){
+  const today=ymd(Date.now()); let m=0;
+  for(const l of state.logs) for(const p of pieces(l)) if(p.day===today && p.job===jobId) m+=p.m;
+  if(state.running && state.running.job===jobId) for(const p of pieces(state.running)) if(p.day===today) m+=p.m;
+  return m;
+}
+
+function renderJobs(){
+  const box=$("#jobs"); box.innerHTML="";
+  for(const j of state.jobs){
+    const on = state.running?.job===j.id;
+    const b=document.createElement("button");
+    b.className="job"+(on?" on":"");
+    b.innerHTML=`<span class="name"><span class="dot" style="background:${j.color}"></span>${esc(j.name)}</span>
+      <span class="today">${j.client?esc(j.client)+"・":""}${on?"● 記録中　":""}きょう ${fmt(todayMinutes(j.id))}</span>`;
+    b.onclick=()=>startJob(j.id);
+    box.appendChild(b);
+  }
+}
+function renderNow(){
+  const r=state.running, n=$("#now");
+  $("#clock").style.display = r ? "" : "none";
+  $("#stopBtn").style.display = r ? "" : "none";
+  if(!r){ n.textContent="—"; n.className="now idle"; $("#nowLabel").textContent="いまは記録していません"; return; }
+  const s=Math.floor((Date.now()-r.start)/1000);
+  n.className="now"; n.textContent=`${Math.floor(s/3600)}:${pad(Math.floor(s/60)%60)}:${pad(s%60)}`;
+  $("#nowLabel").textContent=`記録中：${jobOf(r.job).name}${jobOf(r.job).client?"（"+jobOf(r.job).client+"）":""}　${hm(r.start)}から`;
+}
+
+function renderDay(){
+  const day=$("#dayPick").value; const list=$("#dayList"); list.innerHTML="";
+  const items=state.logs.filter(l=>ymd(l.start)===day).sort((a,b)=>a.start-b.start);
+  let total=0;
+  if(!items.length) list.innerHTML=`<p class="muted">この日の記録はまだありません。</p>`;
+  for(const l of items){
+    const m=mins(l); total+=m;
+    const j=jobOf(l.job);
+    const row=document.createElement("div"); row.className="log-item";
+    row.innerHTML=`<span><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${j.color};margin-right:6px"></span><b>${esc(j.name)}</b></span>
+      <span class="row" style="gap:4px"><input type="time" value="${hm(l.start)}" data-k="start"> 〜 <input type="time" value="${hm(l.end)}" data-k="end">
+      <span class="muted" style="min-width:5em;text-align:right">${fmt(m)}</span>
+      <button class="small" title="消す">✕</button></span>
+      <input class="memo" placeholder="作業内容のメモ（報告に使えます）" value="${esc(l.memo||"")}" style="width:100%">`;
+    row.querySelector(".memo").onchange=e=>{ l.memo=e.target.value.trim(); save(); toast("メモを残しました"); };
+    row.querySelectorAll("input[type=time]").forEach(inp=>inp.onchange=()=>{
+      const [h,mi]=inp.value.split(":").map(Number); if(isNaN(h)) return;
+      const d=new Date(l[inp.dataset.k]); d.setHours(h,mi,0,0);
+      const t=d.getTime();
+      if(inp.dataset.k==="start" && t>=l.end){ toast("開始は終了より前にしてね"); renderDay(); return; }
+      if(inp.dataset.k==="end"){ const s=new Date(l.start); s.setHours(h,mi,0,0); if(s.getTime()<=l.start){ toast("終了は開始より後にしてね"); renderDay(); return; } }
+      l[inp.dataset.k]=t; save(); render(); toast("直しました");
+    });
+    row.querySelector("button").onclick=()=>{ if(confirm(`「${j.name}」${hm(l.start)}〜${hm(l.end)} の記録を消しますか？`)){ state.logs=state.logs.filter(x=>x!==l); save(); render(); } };
+    list.appendChild(row);
+  }
+  $("#dayTotal").textContent = total ? `合計 ${fmt(total)}` : "";
+}
+
+/* 月の集計 */
+function inScope(jobId){ const c=$("#clientPick").value; return c==="*" || (jobOf(jobId).client||"")===c; }
+function monthData(){
+  const from=$("#fromPick").value, to=$("#toPick").value; const round=$("#round15").checked;
+  const byJob={}, byDay={};
+  for(const l of state.logs) for(const p of pieces(l)){
+    if(p.day<from || p.day>to || !inScope(p.job)) continue;
+    byDay[p.day] ??= {}; byDay[p.day][p.job]=(byDay[p.day][p.job]||0)+p.m;
+  }
+  // 15分切り上げは「日×案件」ごとに行う
+  for(const d in byDay) for(const j in byDay[d]){
+    if(round) byDay[d][j]=r15(byDay[d][j]);
+    byJob[j]=(byJob[j]||0)+byDay[d][j];
+  }
+  const jobIds=[...state.jobs.map(j=>j.id).filter(id=>byJob[id]), ...Object.keys(byJob).filter(id=>!state.jobs.some(j=>j.id===id))];
+  const days=Object.keys(byDay).sort();
+  const label=($("#clientPick").value==="*"?"すべて":$("#clientPick").value);
+  return {from, to, label, byJob, byDay, jobIds, days};
+}
+function renderMonth(){
+  const {byJob, byDay, jobIds, days}=monthData();
+  const total=Object.values(byJob).reduce((a,b)=>a+b,0);
+  const max=Math.max(1,...Object.values(byJob));
+  let h=`<tr><th>案件</th><th class="num">時間</th><th class="num">時間(10進)</th><th class="num">日数</th><th style="width:30%"></th></tr>`;
+  for(const id of jobIds){
+    const j=jobOf(id); const n=days.filter(d=>byDay[d][id]).length;
+    h+=`<tr><td><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${j.color};margin-right:6px"></span>${esc(j.name)}</td>
+      <td class="num">${hhmm(byJob[id])}</td><td class="num">${dec(byJob[id])}</td><td class="num">${n}</td>
+      <td><div class="bar" style="width:${byJob[id]/max*100}%;background:${j.color}"></div></td></tr>`;
+  }
+  if(!jobIds.length) h+=`<tr><td colspan="5" class="muted">この月の記録はまだありません。</td></tr>`;
+  else h+=`<tr class="total"><td>合計</td><td class="num">${hhmm(total)}</td><td class="num">${dec(total)}</td><td class="num">${days.length}</td><td></td></tr>`;
+  $("#byJob").innerHTML=h;
+
+  let d=`<tr><th>日付</th>${jobIds.map(id=>`<th class="num">${esc(jobOf(id).name)}</th>`).join("")}<th class="num">合計</th></tr>`;
+  for(const day of days){
+    const w=WEEK[new Date(day+"T00:00").getDay()]; let s=0;
+    d+=`<tr><td>${day.slice(5).replace("-","/")}(${w})</td>${jobIds.map(id=>{const m=byDay[day][id]||0; s+=m; return `<td class="num">${m?hhmm(m):""}</td>`;}).join("")}<td class="num"><b>${hhmm(s)}</b></td></tr>`;
+  }
+  if(!days.length) d+=`<tr><td class="muted">—</td></tr>`;
+  $("#byDay").innerHTML=d;
+}
+
+/* その日の作業内容（案件名＋メモ）を1つの文に */
+function dayContent(day){
+  const seen=[];
+  state.logs.filter(l=>ymd(l.start)===day && inScope(l.job)).sort((a,b)=>a.start-b.start).forEach(l=>{
+    const t=jobOf(l.job).name+(l.memo?"（"+l.memo+"）":""); if(!seen.includes(t)) seen.push(t);
+  });
+  return seen.join("、").replace(/[\t\n]/g," ");
+}
+function clients(){ return [...new Set(state.jobs.map(j=>j.client||"").filter(Boolean))]; }
+function fillClients(){
+  const s=$("#clientPick"), v=s.value||"*";
+  const cs=clients();
+  s.innerHTML=`<option value="*">すべて</option>`+cs.map(c=>`<option>${esc(c)}</option>`).join("")+(state.jobs.some(j=>!j.client)?`<option value="">（報告先なし）</option>`:"");
+  s.value=[...s.options].some(o=>o.value===v)?v:"*";
+  $("#clientList").innerHTML=cs.map(c=>`<option value="${esc(c)}">`).join("");
+}
+function render(){ fillClients(); renderJobs(); renderNow(); renderDay(); renderMonth(); renderSetting(); fillAddJob(); }
+
+/* ---------- コピー ---------- */
+async function copy(text, msg){
+  try{ await navigator.clipboard.writeText(text); }
+  catch(e){ const t=document.createElement("textarea"); t.value=text; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
+  toast(msg); say("コピーしたよ。スプレッドシートに貼ってね📋");
+}
+$("#copyJob").onclick=()=>{
+  const {from,to,label,byJob,byDay,jobIds,days}=monthData();
+  const rows=[["報告先","期間","案件","時間","時間(10進)","日数"]];
+  const per=`${from}〜${to}`;
+  for(const id of jobIds) rows.push([jobOf(id).client||"", per, jobOf(id).name, hhmm(byJob[id]), dec(byJob[id]), days.filter(d=>byDay[d][id]).length]);
+  const t=Object.values(byJob).reduce((a,b)=>a+b,0); rows.push([label,per,"合計",hhmm(t),dec(t),days.length]);
+  copy(rows.map(r=>r.join("\t")).join("\n"),"案件別をコピーしました");
+};
+$("#copyDay").onclick=()=>{
+  const {byDay,jobIds,days}=monthData();
+  const rows=[["日付","合計(時:分)","合計(時間)","作業内容",...jobIds.map(id=>jobOf(id).name)]];
+  for(const day of days){
+    let s=0; const cols=jobIds.map(id=>{const m=byDay[day][id]||0; s+=m; return m?hhmm(m):"";});
+    rows.push([day, hhmm(s), dec(s), dayContent(day), ...cols]);
+  }
+  copy(rows.map(r=>r.join("\t")).join("\n"),"日付別をコピーしました");
+};
+$("#copyRaw").onclick=()=>{
+  const from=$("#fromPick").value, to=$("#toPick").value;
+  const rows=[["日付","報告先","案件","開始","終了","時間","時間(10進)","作業内容"]];
+  state.logs.filter(l=>ymd(l.start)>=from && ymd(l.start)<=to && inScope(l.job)).sort((a,b)=>a.start-b.start)
+    .forEach(l=>rows.push([ymd(l.start), jobOf(l.job).client||"", jobOf(l.job).name, hm(l.start), hm(l.end), hhmm(mins(l)), dec(mins(l)), (l.memo||"").replace(/[\t\n]/g," ")]));
+  copy(rows.map(r=>r.join("\t")).join("\n"),"明細をコピーしました");
+};
+
+/* ---------- 足す・設定 ---------- */
+function fillAddJob(){ const s=$("#addJob"), v=s.value; s.innerHTML=state.jobs.map(j=>`<option value="${j.id}">${esc(j.name)}</option>`).join(""); if(v) s.value=v; }
+$("#addBtn").onclick=()=>{
+  const day=$("#dayPick").value, f=$("#addFrom").value, t=$("#addTo").value;
+  if(!day||!f||!t) return toast("日付と時刻を入れてね");
+  const start=new Date(`${day}T${f}`).getTime(), end=new Date(`${day}T${t}`).getTime();
+  if(end<=start) return toast("終わりは始まりより後にしてね");
+  state.logs.push({id:uid(), job:$("#addJob").value, start, end}); save(); render(); toast("足しました");
+};
+function renderSetting(){
+  const box=$("#jobEdit"); box.innerHTML="";
+  state.jobs.forEach((j,i)=>{
+    const row=document.createElement("div"); row.className="row"; row.style.marginBottom="6px";
+    row.innerHTML=`<input type="color" value="${j.color}" style="width:42px;padding:2px">
+      <input value="${esc(j.name)}" style="flex:1;min-width:7em">
+      <input value="${esc(j.client||"")}" placeholder="報告先" list="clientList" style="width:8.5em">
+      <button class="small" ${i?"":"disabled"}>↑</button><button class="small">消す</button>`;
+    const [c,n,cl]=row.querySelectorAll("input");
+    cl.onchange=()=>{ j.client=cl.value.trim(); save(); render(); toast("報告先を変えました"); }; const [up,del]=row.querySelectorAll("button");
+    c.onchange=()=>{ j.color=c.value; save(); render(); };
+    n.onchange=()=>{ if(n.value.trim()){ j.name=n.value.trim(); save(); render(); toast("名前を変えました"); } };
+    up.onclick=()=>{ [state.jobs[i-1],state.jobs[i]]=[state.jobs[i],state.jobs[i-1]]; save(); render(); };
+    del.onclick=()=>{
+      const used=state.logs.some(l=>l.job===j.id);
+      if(confirm(used?`「${j.name}」を消しますか？\nこれまでの記録は「（消した案件）」として残ります。`:`「${j.name}」を消しますか？`)){
+        if(state.running?.job===j.id) stopRun();
+        state.jobs.splice(i,1); save(); render();
+      }
+    };
+    box.appendChild(row);
+  });
+}
+$("#newJobBtn").onclick=()=>{
+  const v=$("#newJob").value.trim(); if(!v) return;
+  state.jobs.push({id:uid(), name:v, client:$("#newClient").value.trim(), color:COLORS[state.jobs.length%COLORS.length]});
+  $("#newJob").value=""; save(); render(); toast("案件を追加しました");
+};
+$("#newJob").onkeydown=e=>{ if(e.key==="Enter" && !e.isComposing) $("#newJobBtn").click(); };
+
+$("#exportBtn").onclick=()=>{
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,1)],{type:"application/json"}));
+  a.download=`kadou-log-${ymd(Date.now())}.json`; a.click();
+};
+$("#importBtn").onclick=()=>$("#importFile").click();
+$("#importFile").onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  try{ const d=JSON.parse(await f.text()); if(!d.jobs||!d.logs) throw 0;
+    if(confirm("いまの記録を、読みこんだファイルの中身に置きかえますか？")){ state=d; save(); render(); toast("読みこみました"); } }
+  catch(err){ toast("このファイルは読みこめません"); }
+  e.target.value="";
+};
+$("#demoBtn").onclick=()=>{
+  if(!confirm("今月の平日に見本の記録を入れます（架空のデータ）。よろしいですか？")) return;
+  const now=new Date(), y=now.getFullYear(), mo=now.getMonth();
+  for(let d=1; d<now.getDate(); d++){
+    const dt=new Date(y,mo,d); if(dt.getDay()===0||dt.getDay()===6) continue;
+    let t=new Date(y,mo,d,9,0).getTime();
+    const n=1+(d%3);
+    for(let k=0;k<n;k++){
+      const job=state.jobs[(d+k)%state.jobs.length].id;
+      const len=(30+((d*7+k*13)%6)*15)*60000;
+      const memos=["スライド修正","受講者への連絡","資料の読みこみ","打合せ（オンライン）",""];
+      state.logs.push({id:uid(), job, start:t, end:t+len, memo:memos[(d+k)%memos.length]}); t+=len+45*60000;
+    }
+  }
+  save(); render(); toast("見本を入れました"); say("見本を入れたよ。「報告をつくる」を見てみてね");
+};
+$("#clearBtn").onclick=()=>{ if(confirm("記録と案件を全部消します。元にはもどせません。よろしいですか？")){ localStorage.removeItem(KEY); state={jobs:[],logs:[],running:null}; load(); render(); toast("全部消しました"); } };
+
+$("#stopBtn").onclick=()=>{ stopRun(); render(); };
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("sel",x===b));
+  document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("sel",p.id==="pane-"+b.dataset.pane));
+});
+$("#dayPick").onchange=renderDay;
+["#fromPick","#toPick","#clientPick"].forEach(id=>$(id).onchange=renderMonth);
+function setMonth(off){
+  const n=new Date(); const a=new Date(n.getFullYear(),n.getMonth()+off,1), b=new Date(n.getFullYear(),n.getMonth()+off+1,0);
+  $("#fromPick").value=ymd(a); $("#toPick").value=ymd(b); renderMonth();
+}
+$("#thisMonth").onclick=()=>setMonth(0);
+$("#lastMonth").onclick=()=>setMonth(-1);
+$("#round15").onchange=renderMonth;
+
+function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+/* ---------- はじめ ---------- */
+load();
+$("#dayPick").value=ymd(Date.now());
+{ const n=new Date(); $("#fromPick").value=ymd(new Date(n.getFullYear(),n.getMonth(),1)); $("#toPick").value=ymd(new Date(n.getFullYear(),n.getMonth()+1,0)); }
+render();
+setInterval(()=>{ if(state.running){ renderNow(); } }, 1000);
+setInterval(()=>{ if(state.running){ renderJobs(); } }, 30000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ load(); render(); } });
+</script>
+</body>
+</html>
