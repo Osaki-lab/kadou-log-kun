@@ -539,10 +539,31 @@ function parseIcs(text){
     else if(name==="DTSTART") cur.s=parseIcsTime(val,ps);
     else if(name==="DTEND") cur.e=parseIcsTime(val,ps);
     else if(name==="RRULE") cur.rrule=val;
+    else if(name==="UID") cur.uid=val;
+    else if(name==="RECURRENCE-ID") cur.rid=parseIcsTime(val,ps);
     else if(name==="STATUS") cur.status=val;
     else if(name==="EXDATE") (cur.ex ??= []).push(...val.split(",").map(v=>parseIcsTime(v)?.t).filter(Boolean));
   }
+  // 繰り返しのうち1回だけ変えた予定は、元の回を外す（二重に数えないため）
+  for(const o of evs){ if(!o.rid?.t || !o.uid) continue;
+    for(const ev of evs) if(ev.rrule && ev.uid===o.uid) (ev.ex ??= []).push(o.rid.t); }
   return evs;
+}
+// 毎月の繰り返し：「第2火曜」「最終金曜」「毎月15日」に合う日を、その月から出す
+function monthDays(base, k, r){
+  const y=base.getFullYear(), mo=base.getMonth()+k, last=new Date(y,mo+1,0).getDate(); let ds=[];
+  if(r.BYDAY){
+    for(const x of r.BYDAY.split(",")){
+      const m=x.match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/); if(!m) continue;
+      const w=["SU","MO","TU","WE","TH","FR","SA"].indexOf(m[2]), all=[];
+      for(let d=1;d<=last;d++) if(new Date(y,mo,d).getDay()===w) all.push(d);
+      const o=+(m[1]||0); ds.push(...(o ? [all[o>0?o-1:all.length+o]] : all));
+    }
+  } else if(r.BYMONTHDAY) ds=r.BYMONTHDAY.split(",").map(x=>+x<0?last+1+ +x:+x);
+  else ds=[base.getDate()];
+  ds=[...new Set(ds)].filter(d=>d>=1&&d<=last).sort((a,b)=>a-b);
+  if(r.BYSETPOS) ds=r.BYSETPOS.split(",").map(x=>ds[+x>0?+x-1:ds.length+ +x]).filter(Boolean).sort((a,b)=>a-b);
+  return ds.map(d=>new Date(y,mo,d,base.getHours(),base.getMinutes(),base.getSeconds()));
 }
 function expand(ev, from, to){
   if(!ev.s || ev.s.allDay || !ev.e || ev.e.allDay || ev.status==="CANCELLED") return [];
@@ -557,7 +578,7 @@ function expand(ev, from, to){
   for(let k=0;k<1500;k++){
     let cands=[];
     if(step==="d"){ const d=new Date(base); d.setDate(d.getDate()+k*iv); cands=[d]; }
-    else if(step==="m"){ const d=new Date(base); d.setMonth(d.getMonth()+k*iv); cands=[d]; }
+    else if(step==="m")cands=monthDays(base,k*iv,r).filter(d=>d.getTime()>=ev.s.t);
     else { const wk=new Date(base); wk.setDate(wk.getDate()-wk.getDay()+k*7*iv);
       cands=(days||[base.getDay()]).map(w=>{const d=new Date(wk); d.setDate(wk.getDate()+w); d.setHours(base.getHours(),base.getMinutes(),base.getSeconds(),0); return d;}).filter(d=>d.getTime()>=ev.s.t).sort((a,b)=>a-b); }
     for(const d of cands){
