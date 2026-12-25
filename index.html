@@ -329,9 +329,15 @@ function renderDay(){
     row.querySelectorAll("input[type=time]").forEach(inp=>inp.onchange=()=>{
       const [h,mi]=inp.value.split(":").map(Number); if(isNaN(h)) return;
       const d=new Date(l[inp.dataset.k]); d.setHours(h,mi,0,0);
-      const t=d.getTime();
+      let t=d.getTime();
       if(inp.dataset.k==="start" && t>=l.end){ toast("開始は終了より前にしてね"); renderDay(); return; }
-      if(inp.dataset.k==="end"){ const s=new Date(l.start); s.setHours(h,mi,0,0); if(s.getTime()<=l.start){ toast("終了は開始より後にしてね"); renderDay(); return; } }
+      if(inp.dataset.k==="end"){
+        const s=new Date(l.start); s.setHours(h,mi,0,0);
+        // 日をまたぐ記録は、開始より早い時刻なら次の日の時刻として直す
+        if(s.getTime()<l.start && ymd(l.end)!==ymd(l.start)) s.setDate(s.getDate()+1);
+        t=s.getTime();
+        if(t<=l.start){ toast("終了は開始より後にしてね"); renderDay(); return; }
+      }
       l[inp.dataset.k]=t; save(); render(); toast("直しました");
     });
     row.querySelector("button").onclick=()=>{ if(confirm(`「${j.name}」${hm(l.start)}〜${hm(l.end)} の記録を消しますか？`)){ state.logs=state.logs.filter(x=>x!==l); save(); render(); } };
@@ -656,7 +662,11 @@ $("#dayPick").value=ymd(Date.now());
 render();
 setInterval(()=>{ if(state.running){ renderNow(); } }, 1000);
 setInterval(()=>{ if(state.running){ renderJobs(); } }, 30000);
-document.addEventListener("visibilitychange",()=>{ if(!document.hidden){ load(); render(); } });
+document.addEventListener("visibilitychange",()=>{
+  // 画面を離れるとき、入力途中のメモを先に保存する（戻ったときの描き直しで消えないように）
+  if(document.hidden){ const a=document.activeElement; if(a&&a.classList.contains("memo")) a.blur(); return; }
+  load(); render();
+});
 </script>
 </body>
 </html>
